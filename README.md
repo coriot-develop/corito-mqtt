@@ -1,6 +1,74 @@
-# Coriot backend
+# Coriot — plataforma de monitoreo y control IoT para agricultura
 
-Backend base construido con FastAPI.
+Coriot conecta dispositivos y sensores de campo con una plataforma web para
+consultar telemetría, configurar dashboards y administrar actuadores y sus
+temporizadores. El proyecto incluye una API FastAPI, una aplicación Flutter,
+un consumidor MQTT y servicios de persistencia y mensajería.
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    Device[Dispositivos IoT] -->|telemetría MQTT| Broker[Broker MQTT]
+    Broker --> Consumer[Consumidor mqtt-influx]
+    Consumer -->|registro de apps y dispositivos| DB[(PostgreSQL)]
+    Consumer -->|telemetría| Influx[(InfluxDB)]
+    Consumer -->|eventos en tiempo real| Redis[(Redis)]
+    Redis --> API[API FastAPI]
+    DB <--> API
+    Influx <--> API
+    API <-->|REST y WebSocket| Web[Aplicación Flutter]
+    API -->|comandos MQTT| Broker
+```
+
+En producción, la aplicación web está disponible en
+[https://agriculturia.coriotlab.co](https://agriculturia.coriotlab.co).
+
+## Configuración del despliegue
+
+Docker Compose lee el archivo `.env` desde la raíz del repositorio. Crea ese
+archivo antes de desplegar; no guardes credenciales reales en Git. Estas
+variables son necesarias para iniciar el stack:
+
+| Variable | Uso |
+| --- | --- |
+| `POSTGRES_DB` | Base de datos creada por el contenedor PostgreSQL. |
+| `POSTGRES_USER` | Usuario de PostgreSQL. |
+| `POSTGRES_PASSWORD` | Contraseña de PostgreSQL. |
+| `PGADMIN_DEFAULT_EMAIL` | Usuario de acceso a pgAdmin. |
+| `PGADMIN_DEFAULT_PASSWORD` | Contraseña de pgAdmin. |
+| `INFLUXDB_TOKEN` | Token usado por el consumidor MQTT y la API para InfluxDB. |
+| `INFLUXDB_ORG` | Organización de InfluxDB. |
+| `INFLUXDB_BUCKET` | Bucket de telemetría. |
+
+Configura también estos valores para el entorno de producción:
+
+| Variable | Valor predeterminado | Descripción |
+| --- | --- | --- |
+| `AUTH_SECRET` | `change-this-secret` | Clave de firma de sesiones. Reemplázala por un valor aleatorio, largo y privado. |
+| `AUTH_COOKIE_SECURE` | `false` | Actívala (`true`) cuando el sitio se sirva por HTTPS. |
+| `DATABASE_URL` | `postgresql+psycopg://coriot:coriot@db:5432/coriot` | Cadena de conexión PostgreSQL; en Compose usa `db` como host. |
+| `INFLUXDB_URL` | `http://172.20.10.190:8086` | URL del servicio InfluxDB. |
+| `MQTT_HOST` | `172.20.10.190` | Host del broker MQTT. |
+| `MQTT_PORT` | `1883` | Puerto del broker MQTT. |
+| `MQTT_USERNAME`, `MQTT_PASSWORD` | Sin valor | Credenciales MQTT, si el broker las requiere. |
+
+Los puertos publicados por Compose se pueden cambiar con `PORT` (API, `8000`),
+`FRONTEND_PORT` (web, `8088`), `POSTGRES_PORT` (`5432`) y `PGADMIN_PORT`
+(`5050`). La API y el consumidor comparten las variables `INFLUXDB_URL`,
+`INFLUXDB_ORG`, `INFLUXDB_BUCKET` e `INFLUXDB_TOKEN`.
+
+El resto de ajustes es opcional y tiene valores predeterminados en
+`app/core/config.py` o en `app/services/mqtt_influx.py`: `APP_NAME`, `APP_ENV`,
+`DEBUG`, `API_PREFIX`, `AUTH_SESSION_SECONDS`,
+`APPLICATION_ONLINE_THRESHOLD_SECONDS`, `DEVICE_ONLINE_THRESHOLD_SECONDS`,
+`INFLUXDB_MEASUREMENT`, `INFLUX_TIMEOUT_MS`, `INFLUX_QUERY_LOOKBACK_DAYS`,
+`INFLUX_QUERY_FUTURE_HOURS`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_CHANNEL`,
+`MQTT_TOPIC`, `MQTT_CLIENT_ID`, `MQTT_RECONNECT_MAX_SECONDS`,
+`MQTT_COMMAND_POLL_SECONDS`, `MQTT_COMMAND_TIMEOUT_SECONDS`,
+`MQTT_MAX_FUTURE_SKEW_SECONDS`, `MQTT_QUEUE_MAX_SIZE`,
+`MQTT_MAX_PAYLOAD_BYTES`, `MQTT_SPOOL_PATH`, `MQTT_REPLAY_INTERVAL_SECONDS`,
+`MQTT_HEALTH_PATH` y `MQTT_HEALTH_UNHEALTHY_SECONDS`.
 
 ## Arranque con Docker
 
