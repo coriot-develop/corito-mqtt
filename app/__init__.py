@@ -1,0 +1,1 @@
+"""Coriot backend application package."""

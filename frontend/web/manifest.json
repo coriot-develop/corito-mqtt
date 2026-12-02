@@ -1,0 +1,12 @@
+{
+  "name": "Coriot",
+  "short_name": "Coriot",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#006c4c",
+  "description": "Cliente IoT multiplataforma",
+  "orientation": "any",
+  "prefer_related_applications": false,
+  "icons": []
+}

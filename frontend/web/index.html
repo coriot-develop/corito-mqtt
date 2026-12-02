@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF" />
+  <meta charset="UTF-8" />
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible" />
+  <meta name="description" content="Coriot IoT" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#102D69" />
+  <link rel="icon" type="image/svg+xml" href="assets/assets/icons/Coriotlab_Favicon.svg" />
+  <link rel="manifest" href="manifest.json" />
+  <title>Coriot</title>
+</head>
+<body>
+  <script>
+    (async function startCoriot() {
+      const APP_VERSION = '2026.08.12.7';
+      const VERSION_KEY = 'coriot_app_version';
+      const RELOAD_KEY = `coriot_version_reload_${APP_VERSION}`;
+
+      let storedVersion = null;
+      try {
+        storedVersion = window.localStorage.getItem(VERSION_KEY);
+      } catch (_) {
+        // La aplicacion puede continuar si el navegador bloquea localStorage.
+      }
+
+      if (storedVersion !== APP_VERSION) {
+        if ('serviceWorker' in navigator) {
+          const registrations = await navigator.serviceWorker.getRegistrations();
+          await Promise.allSettled(
+            registrations.map((registration) => registration.unregister()),
+          );
+        }
+
+        if ('caches' in window) {
+          const cacheNames = await caches.keys();
+          await Promise.allSettled(
+            cacheNames.map((cacheName) => caches.delete(cacheName)),
+          );
+        }
+
+        try {
+          window.localStorage.setItem(VERSION_KEY, APP_VERSION);
+        } catch (_) {
+          // La marca de sesion evita un ciclo aun sin localStorage disponible.
+        }
+
+        if (window.sessionStorage.getItem(RELOAD_KEY) !== 'done') {
+          window.sessionStorage.setItem(RELOAD_KEY, 'done');
+          window.location.reload();
+          return;
+        }
+      } else {
+        window.sessionStorage.removeItem(RELOAD_KEY);
+      }
+
+      const bootstrap = document.createElement('script');
+      bootstrap.src = `flutter_bootstrap.js?v=${encodeURIComponent(APP_VERSION)}`;
+      document.body.appendChild(bootstrap);
+    })();
+  </script>
+</body>
+</html>
