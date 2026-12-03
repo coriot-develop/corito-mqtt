@@ -22,6 +22,13 @@ class ApiClient {
 
   void setBearerToken(String? token) => _bearerToken = token;
 
+  Uri resolveUri(String path) {
+    final configuredUri = baseUrl.startsWith('/')
+        ? Uri.base.resolve(baseUrl)
+        : Uri.parse(baseUrl);
+    return configuredUri.resolve(path);
+  }
+
   Future<Object?> get(String path) => _send('GET', path);
 
   Future<Object?> post(String path, Map<String, Object?> body) =>

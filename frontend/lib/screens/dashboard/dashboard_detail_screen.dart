@@ -4,9 +4,10 @@ import 'package:provider/provider.dart';
 
 import '../../models/dashboard.dart';
 import '../../models/device.dart';
-import '../../models/telemetry_variable.dart';
 import '../../models/telemetry_history.dart';
+import '../../models/telemetry_variable.dart';
 import '../../state/app_state.dart';
+import '../../services/export_download.dart';
 import '../../services/telemetry_stream_service.dart';
 
 class DashboardDetailScreen extends StatefulWidget {
@@ -214,13 +215,6 @@ class _DashboardDetailScreenState extends State<DashboardDetailScreen> {
     final state = context.watch<AppState>();
     final devices =
         state.devicesByApplication[_dashboard.idAplicacion] ?? const <Device>[];
-    final selectedIds = _dashboard.configuracion.dispositivos
-        .map((item) => item['id_dispositivo'])
-        .whereType<String>()
-        .toSet();
-    final selectedDevices = devices
-        .where((device) => selectedIds.contains(device.idDispositivo))
-        .toList(growable: false);
     final variables = state.variablesByApplication[_dashboard.idAplicacion] ??
         const <TelemetryVariable>[];
     return DefaultTabController(
@@ -252,7 +246,8 @@ class _DashboardDetailScreenState extends State<DashboardDetailScreen> {
                     child: TabBarView(
                       children: [
                         _SensorsDashboardTab(
-                          devices: selectedDevices,
+                          idApplication: _dashboard.idAplicacion,
+                          devices: devices,
                           loading:
                               (state.devicesLoading[_dashboard.idAplicacion] ??
                                       false) ||
@@ -292,8 +287,9 @@ class _DashboardDetailScreenState extends State<DashboardDetailScreen> {
   }
 }
 
-class _SensorsDashboardTab extends StatelessWidget {
+class _SensorsDashboardTab extends StatefulWidget {
   const _SensorsDashboardTab({
+    required this.idApplication,
     required this.devices,
     required this.loading,
     required this.cards,
@@ -302,6 +298,7 @@ class _SensorsDashboardTab extends StatelessWidget {
     required this.onDeleteSensor,
   });
 
+  final String idApplication;
   final List<Device> devices;
   final bool loading;
   final List<Map<String, Object?>> cards;
@@ -310,24 +307,65 @@ class _SensorsDashboardTab extends StatelessWidget {
   final Future<void> Function(int index) onDeleteSensor;
 
   @override
+  State<_SensorsDashboardTab> createState() => _SensorsDashboardTabState();
+}
+
+enum _ExportDateBound { start, end }
+
+class _SensorsDashboardTabState extends State<_SensorsDashboardTab> {
+  static const _excelGreen = Color(0xFF217346);
+
+  final Set<String> _selectedDeviceIds = {};
+  final Set<String> _selectedSensors = {};
+  bool _selectionInitialized = false;
+  bool _exporting = false;
+  bool _allTime = true;
+  DateTime? _startDate;
+  DateTime? _endDate;
+  _ExportDateBound _activeDateBound = _ExportDateBound.start;
+  String? _exportStatus;
+  String? _exportError;
+
+  @override
   Widget build(BuildContext context) {
-    if (loading) {
+    if (widget.loading) {
       return const Center(child: CircularProgressIndicator());
     }
+    _initializeSelection();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Align(
           alignment: Alignment.centerRight,
-          child: FilledButton.icon(
-            onPressed: onAddSensor,
-            icon: const Icon(Icons.add),
-            label: const Text('Add sensor'),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: widget.onAddSensor,
+                icon: const Icon(Icons.add),
+                label: const Text('Add sensor'),
+              ),
+              FilledButton(
+                onPressed: _showExportSheet,
+                style: FilledButton.styleFrom(
+                  backgroundColor: _excelGreen,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.arrow_downward_rounded, size: 20),
+                    SizedBox(width: 8),
+                    Text('Export'),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
         Expanded(
-          child: cards.isEmpty
+          child: widget.cards.isEmpty
               ? const _ConfigurationPlaceholder(
                   icon: Icons.sensors_off_outlined,
                   title: 'No sensors added',
@@ -348,9 +386,9 @@ class _SensorsDashboardTab extends StatelessWidget {
                         crossAxisSpacing: 12,
                         childAspectRatio: columns == 1 ? 2.25 : 1.55,
                       ),
-                      itemCount: cards.length,
+                      itemCount: widget.cards.length,
                       itemBuilder: (context, index) {
-                        final card = cards[index];
+                        final card = widget.cards[index];
                         final latest = _latestValue(card);
                         final device = _deviceFor(card);
                         return Card(
@@ -375,7 +413,8 @@ class _SensorsDashboardTab extends StatelessWidget {
                                     ),
                                     PopupMenuButton<String>(
                                       tooltip: 'Sensor options',
-                                      onSelected: (_) => onDeleteSensor(index),
+                                      onSelected: (_) =>
+                                          widget.onDeleteSensor(index),
                                       itemBuilder: (_) => const [
                                         PopupMenuItem(
                                           value: 'delete',
@@ -425,20 +464,448 @@ class _SensorsDashboardTab extends StatelessWidget {
   }
 
   Device? _deviceFor(Map<String, Object?> card) {
-    for (final device in devices) {
+    for (final device in widget.devices) {
       if (device.idDispositivo == card['id_dispositivo']) return device;
     }
     return null;
   }
 
   TelemetryVariable? _latestValue(Map<String, Object?> card) {
-    for (final item in variables) {
+    for (final item in widget.variables) {
       if (item.idDispositivo == card['id_dispositivo'] &&
           item.variable == card['variable']) {
         return item;
       }
     }
     return null;
+  }
+
+  List<String> get _availableSensors => widget.variables
+      .map((item) => item.variable)
+      .toSet()
+      .toList()
+    ..sort();
+
+  void _initializeSelection() {
+    if (_selectionInitialized) return;
+    _selectionInitialized = true;
+    _selectedDeviceIds
+        .addAll(widget.devices.map((item) => item.idDispositivo));
+    _selectedSensors.addAll(_availableSensors);
+  }
+
+  Future<void> _showExportSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, refreshSheet) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.9,
+          minChildSize: 0.55,
+          maxChildSize: 0.96,
+          builder: (context, scrollController) => SingleChildScrollView(
+            controller: scrollController,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              child: _buildExportSheet(
+                context,
+                refreshSheet,
+                () => sheetContext.mounted,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _updateSheet(StateSetter refreshSheet, VoidCallback update) {
+    if (!mounted) return;
+    setState(update);
+    refreshSheet(() {});
+  }
+
+  Widget _buildExportSheet(
+    BuildContext context,
+    StateSetter refreshSheet,
+    bool Function() isSheetOpen,
+  ) =>
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Export data',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close export options',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const Divider(height: 1),
+              const SizedBox(height: 12),
+              _buildDateOptions(context, refreshSheet),
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth >= 760
+                      ? (constraints.maxWidth - 12) / 2
+                      : constraints.maxWidth;
+                  return Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      _buildChecklist(
+                        refreshSheet: refreshSheet,
+                        width: width,
+                        title: 'Devices',
+                        options: widget.devices
+                            .map((device) => (
+                                  id: device.idDispositivo,
+                                  label:
+                                      '${device.nombre} (${device.codigoDispositivo})',
+                                ))
+                            .toList(growable: false),
+                        selected: _selectedDeviceIds,
+                      ),
+                      _buildChecklist(
+                        refreshSheet: refreshSheet,
+                        width: width,
+                        title: 'Sensors',
+                        options: _availableSensors
+                            .map((sensor) => (id: sensor, label: sensor))
+                            .toList(growable: false),
+                        selected: _selectedSensors,
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+              if (_exportError case final error?) ...[
+                Text(
+                  error,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (_exportStatus case final status?) ...[
+                Text(status, style: Theme.of(context).textTheme.bodySmall),
+                const SizedBox(height: 8),
+              ],
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.icon(
+                  onPressed: _exporting
+                      ? null
+                      : () => _startExport(refreshSheet, isSheetOpen),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _excelGreen,
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: _exporting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.download),
+                  label: Text(_exporting ? 'Preparing…' : 'Export'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _buildDateOptions(BuildContext context, StateSetter refreshSheet) {
+    final localizations = MaterialLocalizations.of(context);
+    final today = DateUtils.dateOnly(DateTime.now());
+    final initialDate = _activeDateBound == _ExportDateBound.start
+        ? _startDate ?? today
+        : _endDate ?? _startDate ?? today;
+    final firstDate = _activeDateBound == _ExportDateBound.end &&
+            _startDate != null
+        ? _startDate!
+        : DateTime(1970);
+    final startLabel = _startDate == null
+        ? 'Start date'
+        : localizations.formatMediumDate(_startDate!);
+    final endLabel = _endDate == null
+        ? 'End date'
+        : localizations.formatMediumDate(_endDate!);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Date range', style: TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            ChoiceChip(
+              label: const Text('All time'),
+              selected: _allTime,
+              onSelected: (selected) => _updateSheet(
+                refreshSheet,
+                () => _allTime = true,
+              ),
+            ),
+            ChoiceChip(
+              label: const Text('Custom range'),
+              selected: !_allTime,
+              onSelected: (selected) => _updateSheet(
+                refreshSheet,
+                () => _allTime = false,
+              ),
+            ),
+          ],
+        ),
+        if (!_allTime) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ChoiceChip(
+                label: Text('From: $startLabel'),
+                selected: _activeDateBound == _ExportDateBound.start,
+                onSelected: (_) => _updateSheet(
+                  refreshSheet,
+                  () => _activeDateBound = _ExportDateBound.start,
+                ),
+              ),
+              ChoiceChip(
+                label: Text('To: $endLabel'),
+                selected: _activeDateBound == _ExportDateBound.end,
+                onSelected: (_) => _updateSheet(
+                  refreshSheet,
+                  () => _activeDateBound = _ExportDateBound.end,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          SizedBox(
+            height: 300,
+            child: CalendarDatePicker(
+              key: ValueKey(
+                '$_activeDateBound-${_startDate?.millisecondsSinceEpoch}-'
+                '${_endDate?.millisecondsSinceEpoch}',
+              ),
+              initialDate: initialDate.isAfter(today) ? today : initialDate,
+              firstDate: firstDate,
+              lastDate: today,
+              onDateChanged: (date) => _selectDate(date, refreshSheet),
+            ),
+          ),
+          if (_startDate == null || _endDate == null)
+            const Text('Select both dates. Your choices apply immediately.'),
+        ],
+      ],
+    );
+  }
+
+  void _selectDate(DateTime date, StateSetter refreshSheet) {
+    _updateSheet(refreshSheet, () {
+      if (_activeDateBound == _ExportDateBound.start) {
+        _startDate = date;
+        if (_endDate != null && _endDate!.isBefore(date)) _endDate = null;
+        _activeDateBound = _ExportDateBound.end;
+      } else if (_startDate == null || date.isBefore(_startDate!)) {
+        _startDate = date;
+        _endDate = null;
+        _activeDateBound = _ExportDateBound.end;
+      } else {
+        _endDate = date;
+      }
+    });
+  }
+
+  Widget _buildChecklist({
+    required StateSetter refreshSheet,
+    required double width,
+    required String title,
+    required List<({String id, String label})> options,
+    required Set<String> selected,
+  }) {
+    final selectedCount =
+        options.where((item) => selected.contains(item.id)).length;
+    return SizedBox(
+      width: width,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$title ($selectedCount/${options.length})',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(
+                onPressed: options.isEmpty
+                    ? null
+                    : () => _updateSheet(refreshSheet, () {
+                        selected
+                          ..clear()
+                          ..addAll(options.map((item) => item.id));
+                      }),
+                child: const Text('Select all'),
+              ),
+              TextButton(
+                onPressed: selected.isEmpty
+                    ? null
+                    : () => _updateSheet(refreshSheet, selected.clear),
+                child: const Text('Clear'),
+              ),
+            ],
+          ),
+          SizedBox(
+            height: 112,
+            child: options.isEmpty
+                ? const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('No options available.'),
+                  )
+                : ListView.builder(
+                    itemCount: options.length,
+                    itemBuilder: (context, index) {
+                      final option = options[index];
+                      return CheckboxListTile(
+                        dense: true,
+                        visualDensity: VisualDensity.compact,
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(
+                          option.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        value: selected.contains(option.id),
+                        onChanged: (checked) => _updateSheet(refreshSheet, () {
+                          if (checked == true) {
+                            selected.add(option.id);
+                          } else {
+                            selected.remove(option.id);
+                          }
+                        }),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _startExport(
+    StateSetter refreshSheet,
+    bool Function() isSheetOpen,
+  ) async {
+    if (_selectedDeviceIds.isEmpty || _selectedSensors.isEmpty) {
+      _updateSheet(refreshSheet, () {
+        _exportError = 'Select at least one device and one sensor.';
+        _exportStatus = null;
+      });
+      return;
+    }
+
+    _updateSheet(refreshSheet, () {
+      _exporting = true;
+      _exportError = null;
+      _exportStatus = 'Creating export…';
+    });
+    try {
+      final state = context.read<AppState>();
+      final payload = <String, Object?>{
+        'id_dispositivos': _selectedDeviceIds.toList()..sort(),
+        'sensores': _selectedSensors.toList()..sort(),
+      };
+      if (!_allTime) {
+        if (_startDate == null || _endDate == null) {
+          throw StateError('Select both dates for the custom range.');
+        }
+        final start = DateTime(
+          _startDate!.year,
+          _startDate!.month,
+          _startDate!.day,
+        );
+        final end = DateTime(_endDate!.year, _endDate!.month, _endDate!.day + 1);
+        payload['desde'] = start.toUtc().toIso8601String();
+        payload['hasta'] = end.toUtc().toIso8601String();
+      }
+      final created = await state.createTelemetryExport(
+        widget.idApplication,
+        payload,
+      );
+      final exportId = created['id_exportacion'] as String;
+      if (isSheetOpen()) {
+        _updateSheet(refreshSheet, () {
+          _exportStatus = 'Export queued. Preparing CSV…';
+        });
+      }
+      while (mounted) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!mounted) return;
+        final job = await state.telemetryExport(exportId);
+        switch (job['status']) {
+          case 'PENDING':
+            if (isSheetOpen()) {
+              _updateSheet(refreshSheet, () => _exportStatus = 'Export queued…');
+            }
+            break;
+          case 'PROCESSING':
+            if (isSheetOpen()) {
+              _updateSheet(refreshSheet, () => _exportStatus = 'Preparing CSV…');
+            }
+            break;
+          case 'FAILED':
+            throw StateError(
+              job['error'] as String? ?? 'The export could not be generated.',
+            );
+          case 'EXPIRED':
+            throw StateError('The export file has expired. Please export again.');
+          case 'COMPLETED':
+            final downloadPath = job['download_url'] as String?;
+            if (downloadPath == null) {
+              throw StateError('The export is ready but has no download link.');
+            }
+            await downloadExport(state.telemetryExportDownloadUri(downloadPath));
+            if (mounted && isSheetOpen()) {
+              _updateSheet(refreshSheet, () => _exportStatus = 'Download started.');
+            }
+            return;
+          default:
+            throw StateError('Unknown export status: ${job['status']}');
+        }
+      }
+    } catch (error) {
+      if (mounted && isSheetOpen()) {
+        _updateSheet(refreshSheet, () => _exportError = error.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _exporting = false);
+        if (isSheetOpen()) refreshSheet(() {});
+      }
+    }
   }
 }
 

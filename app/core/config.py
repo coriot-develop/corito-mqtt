@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     redis_host: str = "redis"
     redis_port: int = 6379
     redis_channel: str = "coriot:telemetry"
+    telemetry_export_dir: str = "/app/data/exports"
+    telemetry_export_retention_days: int = 7
+    telemetry_export_timeout_ms: int = 600000
 
     model_config = SettingsConfigDict(
         env_file=".env",

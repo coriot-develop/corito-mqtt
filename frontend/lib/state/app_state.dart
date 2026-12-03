@@ -69,6 +69,18 @@ class AppState extends ChangeNotifier {
         range: range,
       );
 
+  Future<Map<String, Object?>> createTelemetryExport(
+    String idAplicacion,
+    Map<String, Object?> data,
+  ) =>
+      _iotService.createTelemetryExport(idAplicacion, data);
+
+  Future<Map<String, Object?>> telemetryExport(String idExportacion) =>
+      _iotService.telemetryExport(idExportacion);
+
+  Uri telemetryExportDownloadUri(String path) =>
+      _iotService.telemetryExportDownloadUri(path);
+
   Future<bool> login(String correo, String password) async {
     loading = true;
     error = null;

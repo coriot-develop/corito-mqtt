@@ -107,6 +107,24 @@ class IotService {
     return TelemetryHistory.fromJson(json! as Map<String, Object?>);
   }
 
+  Future<Map<String, Object?>> createTelemetryExport(
+    String idAplicacion,
+    Map<String, Object?> data,
+  ) async {
+    final json = await _api.post(
+      '/telemetria/aplicaciones/$idAplicacion/exportaciones',
+      data,
+    );
+    return Map<String, Object?>.from(json! as Map);
+  }
+
+  Future<Map<String, Object?>> telemetryExport(String idExportacion) async {
+    final json = await _api.get('/telemetria/exportaciones/$idExportacion');
+    return Map<String, Object?>.from(json! as Map);
+  }
+
+  Uri telemetryExportDownloadUri(String path) => _api.resolveUri(path);
+
   Future<Device> createActuator(
     String idAplicacion,
     Map<String, Object?> data,
